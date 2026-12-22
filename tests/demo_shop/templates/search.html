@@ -1,0 +1,4 @@
+<h1>Results for {{ term|safe }}</h1>
+<ul>
+  {% for product in products %}<li>{{ product.name }}: {{ product.price }}</li>{% endfor %}
+</ul>

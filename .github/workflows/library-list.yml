@@ -1,0 +1,31 @@
+# Gets the newest list of known security holes in libraries once a week.
+name: Update the library list
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: git clone --quiet --depth 1 https://github.com/github/advisory-database "$RUNNER_TEMP/advisories"
+      - run: python scripts/build_library_list.py "$RUNNER_TEMP/advisories"
+      - run: python -m pip install --quiet . pytest
+      - run: python -m pytest -q tests/test_project_files.py
+      - name: Save the new list
+        run: |
+          git add vulnwise/data/libraries.json.gz
+          if git diff --cached --quiet; then echo "Nothing new."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update the list of known library holes"
+          git push

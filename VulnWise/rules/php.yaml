@@ -1,0 +1,260 @@
+# VulnWise rules for PHP (plain PHP and Laravel).
+rules:
+  - id: php-sql-injection
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: Text from the request becomes part of a SQL query.
+    metadata: {vuln: sqli, evidence: Likely}
+    pattern-sources: &request
+      - pattern: $_GET
+      - pattern: $_POST
+      - pattern: $_REQUEST
+      - pattern: $_COOKIE
+      - pattern: $_SERVER['QUERY_STRING']
+      - pattern: $_SERVER['REQUEST_URI']
+      - pattern: $_SERVER['HTTP_REFERER']
+      - pattern: $_SERVER['HTTP_USER_AGENT']
+      - patterns:
+          - pattern: $REQUEST->$M(...)
+          - metavariable-regex: {metavariable: $REQUEST, regex: "^\\$request$"}
+          - metavariable-regex: {metavariable: $M, regex: "^(input|get|query|post|all|cookie|header|route)$"}
+      - pattern: request(...)
+    pattern-sanitizers:
+      - pattern: intval(...)
+      - pattern: (int) $X
+      - pattern: (float) $X
+      - pattern: floatval(...)
+      - pattern: mysqli_real_escape_string(...)
+      - pattern: $DB->real_escape_string(...)
+      - pattern: $DB->quote(...)
+      - pattern: count(...)
+      - pattern: strlen(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: mysqli_query($C, $Q, ...)
+              - pattern: mysqli_multi_query($C, $Q)
+              - pattern: mysql_query($Q, ...)
+              - pattern: pg_query($C, $Q)
+              - pattern: $DB->query($Q, ...)
+              - pattern: $DB->exec($Q)
+              - pattern: $DB->multi_query($Q)
+              - pattern: $DB->prepare($Q, ...)
+              - pattern: DB::raw($Q)
+              - pattern: DB::select($Q, ...)
+              - pattern: DB::statement($Q, ...)
+              - pattern: $X->whereRaw($Q, ...)
+              - pattern: $X->orderByRaw($Q, ...)
+              - pattern: $X->selectRaw($Q, ...)
+          - focus-metavariable: $Q
+
+  - id: php-command-injection
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: Text from the request becomes part of a system command.
+    metadata: {vuln: cmdi, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers: &shell
+      - pattern: escapeshellarg(...)
+      - pattern: escapeshellcmd(...)
+      - pattern: intval(...)
+      - pattern: (int) $X
+    pattern-sinks:
+      - pattern: system(...)
+      - pattern: exec(...)
+      - pattern: shell_exec(...)
+      - pattern: passthru(...)
+      - pattern: popen(...)
+      - pattern: proc_open(...)
+      - pattern: "`...`"
+
+  - id: php-code-injection
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: Text from the request is run as code.
+    metadata: {vuln: codei, evidence: Likely}
+    pattern-sources: *request
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: assert(...)
+      - pattern: create_function(...)
+
+  - id: php-file-inclusion
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: The request chooses which PHP file is loaded and run.
+    metadata: {vuln: fileinc, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers:
+      - pattern: basename(...)
+      - pattern: intval(...)
+    pattern-sinks:
+      - pattern: include $F
+      - pattern: include_once $F
+      - pattern: require $F
+      - pattern: require_once $F
+
+  - id: php-path-traversal
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: The request controls a file path.
+    metadata: {vuln: path, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers:
+      - pattern: basename(...)
+      - pattern: intval(...)
+      - pattern: (int) $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: file_get_contents($P, ...)
+              - pattern: readfile($P, ...)
+              - pattern: fopen($P, ...)
+              - pattern: file($P, ...)
+              - pattern: unlink($P)
+              - pattern: file_put_contents($P, ...)
+              - pattern: copy($P, ...)
+              - pattern: response()->download($P, ...)
+          - focus-metavariable: $P
+
+  - id: php-ssrf
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: The request controls the address that the server connects to.
+    metadata: {vuln: ssrf, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers:
+      - pattern: urlencode(...)
+      - pattern: rawurlencode(...)
+      - pattern: intval(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: curl_init($U)
+              - pattern: curl_setopt($C, CURLOPT_URL, $U)
+              - pattern: Http::get($U, ...)
+              - pattern: Http::post($U, ...)
+          - focus-metavariable: $U
+
+  - id: php-xss
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: Text from the request is placed in the page without escaping.
+    metadata: {vuln: xss, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers:
+      - pattern: htmlspecialchars(...)
+      - pattern: htmlentities(...)
+      - pattern: strip_tags(...)
+      - pattern: intval(...)
+      - pattern: (int) $X
+      - pattern: urlencode(...)
+      - pattern: rawurlencode(...)
+      - pattern: json_encode(...)
+      - pattern: e(...)
+      - pattern: count(...)
+      - pattern: strlen(...)
+      - pattern: md5(...)
+    pattern-sinks:
+      - pattern: echo ...;
+      - pattern: print(...)
+      - pattern: printf(...)
+      - pattern: die(...)
+      - pattern: exit(...)
+
+  - id: php-open-redirect
+    mode: taint
+    languages: [php]
+    severity: WARNING
+    message: The request decides where the browser is sent.
+    metadata: {vuln: redirect, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers:
+      - pattern: intval(...)
+      - pattern: urlencode(...)
+      - pattern: rawurlencode(...)
+      - pattern: basename(...)
+    pattern-sinks:
+      - pattern: header(...)
+      - pattern: redirect($X)
+      - pattern: redirect()->to(...)
+      - pattern: redirect()->away(...)
+
+  - id: php-deserialization
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: Data from the request is loaded with unserialize, which can run code.
+    metadata: {vuln: deser, evidence: Likely}
+    pattern-sources: *request
+    pattern-sinks:
+      - patterns:
+          - pattern: unserialize($X, ...)
+          - pattern-not: "unserialize($X, ['allowed_classes' => false])"
+
+  - id: php-upload
+    languages: [php]
+    severity: WARNING
+    message: An uploaded file is saved with the name that the user gave it, and no check of its type was found nearby.
+    metadata: {vuln: upload, evidence: Potential}
+    patterns:
+      - pattern: move_uploaded_file(...)
+      - pattern-not-inside: |
+          if (in_array(...)) { ... }
+      - pattern-not-inside: |
+          if (!in_array(...)) { ... }
+          ...
+      - pattern-not-inside: |
+          $T = finfo_file(...);
+          ...
+
+  - id: php-weak-hash
+    languages: [php]
+    severity: WARNING
+    message: MD5 or SHA-1 is used for a password.
+    metadata: {vuln: crypto, evidence: Likely, severity: High}
+    patterns:
+      - pattern-either:
+          - pattern: md5(<... $P ...>)
+          - pattern: sha1(<... $P ...>)
+      - metavariable-regex: {metavariable: $P, regex: "(?i).*(pass|pwd|secret).*"}
+
+  - id: php-weak-random
+    languages: [php]
+    severity: WARNING
+    message: This random generator can be predicted, and it is used to make a value that must be secret.
+    metadata: {vuln: random, evidence: Likely}
+    patterns:
+      - pattern-either:
+          - pattern: $N = <... rand(...) ...>
+          - pattern: $N = <... mt_rand(...) ...>
+          - pattern: $N = <... uniqid(...) ...>
+      - metavariable-regex: {metavariable: $N, regex: "(?i).*(token|pass|secret|otp|session|nonce|salt|reset|verif).*"}
+
+  - id: php-tls-off
+    languages: [php]
+    severity: WARNING
+    message: The certificate of the other side is not checked.
+    metadata: {vuln: tls, evidence: Likely}
+    pattern-either:
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYPEER, false)
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYPEER, 0)
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYHOST, 0)
+
+  - id: php-debug
+    languages: [php]
+    severity: WARNING
+    message: Errors and internal details are shown to visitors.
+    metadata: {vuln: debug, evidence: Potential}
+    pattern-either:
+      - pattern: ini_set('display_errors', 1)
+      - pattern: ini_set('display_errors', '1')
+      - pattern: ini_set('display_errors', 'On')
+      - pattern: phpinfo()

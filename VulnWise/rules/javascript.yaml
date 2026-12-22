@@ -1,0 +1,347 @@
+# VulnWise rules for JavaScript and TypeScript (Node.js, Express).
+# metadata.vuln must be a key of CATALOG in vulnwise/core/catalog.py.
+rules:
+  - id: js-sql-injection
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Text from the request becomes part of a SQL query.
+    metadata: {vuln: sqli, evidence: Likely}
+    pattern-sources: &request
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: $REQ.params
+              - pattern: $REQ.cookies
+              - pattern: $REQ.headers
+              - pattern: $REQ.get(...)
+              - pattern: $REQ.originalUrl
+          - metavariable-regex: {metavariable: $REQ, regex: "^(req|request|ctx|ctx\\.request|c\\.req)$"}
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "function ({ $P }, ...) { ... }"
+              - pattern-inside: "({ $P }, ...) => { ... }"
+          - metavariable-regex: {metavariable: $P, regex: "^(query|body|params)$"}
+          - pattern: $P
+    pattern-sanitizers: &numbers
+      - pattern: parseInt(...)
+      - pattern: parseFloat(...)
+      - pattern: Number(...)
+      - pattern: $X.escape(...)
+      - pattern: $X.length
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.query($Q, ...)
+              - pattern: $DB.execute($Q, ...)
+              - pattern: $DB.raw($Q, ...)
+              - pattern: $DB.$queryRawUnsafe($Q, ...)
+              - pattern: $DB.$executeRawUnsafe($Q, ...)
+              - patterns:
+                  - pattern: $DB.$M($Q, ...)
+                  - metavariable-regex: {metavariable: $M, regex: "^(all|get|run|each|exec|prepare)$"}
+                  - metavariable-regex: {metavariable: $DB, regex: "(?i).*(db|sql|conn|database).*"}
+          - focus-metavariable: $Q
+
+  - id: js-sql-built-from-parts
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: SQL text is put together from parts that are not fixed. The scanner could not prove that a user controls them.
+    metadata: {vuln: sqli, evidence: Potential}
+    patterns:
+      - pattern-either:
+          - pattern: $DB.query(`...${$X}...`, ...)
+          - pattern: $DB.execute(`...${$X}...`, ...)
+          - pattern: $DB.query("..." + $X, ...)
+          - pattern: $DB.query("..." + $X + "...", ...)
+      - pattern-not: $DB.query("..." + "...", ...)
+      - pattern-not-inside: |
+          $X = parseInt(...);
+          ...
+      - pattern-not-inside: |
+          $X = Number(...);
+          ...
+
+  - id: js-command-injection
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Text from the request becomes part of a system command.
+    metadata: {vuln: cmdi, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers: *numbers
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern: exec($C, ...)
+                      - pattern: execSync($C, ...)
+              - pattern: child_process.exec($C, ...)
+              - pattern: child_process.execSync($C, ...)
+              - pattern: $CP.execSync($C, ...)
+              - patterns:
+                  - pattern: $CP.exec($C, ...)
+                  - metavariable-regex: {metavariable: $CP, regex: "(?i)^(cp|child|childprocess|child_process|shell|shelljs|proc)$"}
+              - pattern: "spawn($C, ..., {shell: true})"
+              - pattern: "$CP.spawn($C, ..., {shell: true})"
+          - focus-metavariable: $C
+
+  - id: js-code-injection
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Text from the request is run as code.
+    metadata: {vuln: codei, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers: *numbers
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: Function(...)
+      - pattern: vm.runInNewContext(...)
+      - pattern: vm.runInThisContext(...)
+      - pattern: setTimeout($X, ...)
+
+  - id: js-path-traversal
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: The request controls a file path.
+    metadata: {vuln: path, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers:
+      - pattern: path.basename(...)
+      - pattern: parseInt(...)
+      - pattern: Number(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $FS.$M($P, ...)
+                  - metavariable-regex: {metavariable: $FS, regex: "^(fs|fsp|fsPromises|promises)$"}
+                  - metavariable-regex: {metavariable: $M, regex: "^(readFile|readFileSync|createReadStream|writeFile|writeFileSync|createWriteStream|unlink|unlinkSync|readdir|readdirSync|rm|rmSync|appendFile)$"}
+              - pattern: $RES.download($P, ...)
+              - patterns:
+                  - pattern: $RES.sendFile($P, ...)
+                  - pattern-not: "$RES.sendFile($P, {..., root: ..., ...}, ...)"
+          - focus-metavariable: $P
+
+  - id: js-ssrf
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: The request controls the address that the server connects to.
+    metadata: {vuln: ssrf, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers:
+      - pattern: encodeURIComponent(...)
+      - pattern: parseInt(...)
+      - pattern: Number(...)
+      - patterns:
+          - pattern: "`$START...${...}...`"
+          - metavariable-regex: {metavariable: $START, regex: "^https?://[^/$]+/"}
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fetch($U, ...)
+              - pattern: axios($U, ...)
+              - pattern: "axios({..., url: $U, ...})"
+              - pattern: axios.$M($U, ...)
+              - pattern: got($U, ...)
+              - pattern: needle.get($U, ...)
+              - pattern: http.get($U, ...)
+              - pattern: https.get($U, ...)
+              - pattern: http.request($U, ...)
+              - pattern: https.request($U, ...)
+          - focus-metavariable: $U
+
+  - id: js-xss
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Text from the request is placed in the page without escaping.
+    metadata: {vuln: xss, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers:
+      - pattern: escapeHtml(...)
+      - pattern: escape(...)
+      - pattern: he.encode(...)
+      - pattern: $V.escape(...)
+      - pattern: DOMPurify.sanitize(...)
+      - pattern: sanitizeHtml(...)
+      - pattern: encodeURIComponent(...)
+      - pattern: JSON.stringify(...)
+      - pattern: parseInt(...)
+      - pattern: Number(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.send($H)
+              - pattern: $RES.write($H)
+              - pattern: $RES.end($H)
+          - metavariable-regex: {metavariable: $RES, regex: "^(res|response|reply)$"}
+          - pattern-not: "$RES.send({...})"
+          - focus-metavariable: $H
+
+  - id: js-dom-xss
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Text from the page address is written into the page as HTML.
+    metadata: {vuln: xss, evidence: Likely}
+    pattern-sources:
+      - pattern: location.hash
+      - pattern: location.search
+      - pattern: location.href
+      - pattern: window.location
+      - pattern: document.URL
+      - pattern: document.referrer
+      - pattern: new URLSearchParams(...)
+    pattern-sanitizers:
+      - pattern: DOMPurify.sanitize(...)
+      - pattern: encodeURIComponent(...)
+      - pattern: escapeHtml(...)
+    pattern-sinks:
+      - pattern: document.write(...)
+      - pattern: document.writeln(...)
+      - pattern: $E.insertAdjacentHTML(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $E.innerHTML = $X
+              - pattern: $E.outerHTML = $X
+              - pattern: $E.innerHTML += $X
+          - focus-metavariable: $X
+
+  - id: js-react-dangerous-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: React does not escape this HTML. This is a problem if a user can influence it.
+    metadata: {vuln: xss, evidence: Potential}
+    patterns:
+      - pattern: "<$T dangerouslySetInnerHTML={{__html: $X}} />"
+      - pattern-not: '<$T dangerouslySetInnerHTML={{__html: "..."}} />'
+      - pattern-not: "<$T dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(...)}} />"
+
+  - id: js-open-redirect
+    mode: taint
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: The request decides where the browser is sent.
+    metadata: {vuln: redirect, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers: *numbers
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.redirect($U)
+              - pattern: $RES.redirect($CODE, $U)
+          - focus-metavariable: $U
+
+  - id: js-nosql-injection
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A value from the request goes into a MongoDB query. It can be an object with operators such as $ne.
+    metadata: {vuln: nosqli, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers:
+      - pattern: String(...)
+      - pattern: $X.toString()
+      - pattern: parseInt(...)
+      - pattern: Number(...)
+      - pattern: new ObjectId(...)
+      - pattern: "`...`"
+    pattern-sinks:
+      - patterns:
+          - pattern: $M.$F($Q, ...)
+          - metavariable-regex: {metavariable: $F, regex: "^(findOne|findOneAndUpdate|findOneAndDelete|updateOne|updateMany|deleteOne|deleteMany|countDocuments|aggregate)$"}
+          - focus-metavariable: $Q
+      - patterns:
+          - pattern: "$M.find({...})"
+
+  - id: js-deserialization
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Data from the request is loaded with a function that can run code.
+    metadata: {vuln: deser, evidence: Likely}
+    pattern-sources: *request
+    pattern-sinks:
+      - pattern: serialize.unserialize(...)
+      - pattern: $S.unserialize(...)
+
+  - id: js-template-injection
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: The request controls the template itself.
+    metadata: {vuln: ssti, evidence: Likely}
+    pattern-sources: *request
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: ejs.render($T, ...)
+              - pattern: pug.render($T, ...)
+              - pattern: pug.compile($T, ...)
+              - pattern: Handlebars.compile($T, ...)
+              - pattern: nunjucks.renderString($T, ...)
+          - focus-metavariable: $T
+
+  - id: js-weak-hash
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: An outdated algorithm is used. This is a problem if the result protects a password or token.
+    metadata: {vuln: crypto, evidence: Potential}
+    pattern-either:
+      - pattern: crypto.createHash("md5")
+      - pattern: crypto.createHash("sha1")
+      - pattern: createHash("md5")
+      - pattern: createHash("sha1")
+      - pattern: crypto.createCipher(...)
+
+  - id: js-weak-random
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Math.random is used to make a value that must be secret.
+    metadata: {vuln: random, evidence: Likely}
+    patterns:
+      - pattern-either:
+          - pattern: $N = <... Math.random() ...>
+          - pattern: const $N = <... Math.random() ...>
+          - pattern: let $N = <... Math.random() ...>
+          - pattern: var $N = <... Math.random() ...>
+      - metavariable-regex: {metavariable: $N, regex: "(?i).*(token|passw|secret|otp|session|nonce|salt|reset|apikey|verif).*"}
+
+  - id: js-tls-off
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: The certificate of the other side is not checked.
+    metadata: {vuln: tls, evidence: Likely}
+    pattern-either:
+      - pattern: "{..., rejectUnauthorized: false, ...}"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+      - pattern: process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+
+  - id: js-cookie-flags
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: This login cookie is set without HttpOnly and Secure.
+    metadata: {vuln: cookie, evidence: Likely}
+    patterns:
+      - pattern-either:
+          - pattern: $RES.cookie($N, $V)
+          - patterns:
+              - pattern: "$RES.cookie($N, $V, {...})"
+              - pattern-not: "$RES.cookie($N, $V, {..., httpOnly: true, ...})"
+      - metavariable-regex: {metavariable: $N, regex: "(?i).*(sess|auth|token|login|jwt|sid|remember).*"}
+
+  - id: js-jwt-not-verified
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: jwt.decode reads the token without checking its signature. Use jwt.verify when the content is trusted.
+    metadata: {vuln: jwt, evidence: Potential}
+    pattern-either:
+      - pattern: jwt.decode(...)
+      - pattern: jsonwebtoken.decode(...)

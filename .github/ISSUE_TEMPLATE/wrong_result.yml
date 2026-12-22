@@ -1,0 +1,25 @@
+name: Wrong result
+description: A false alarm, or a problem that VulnWise missed
+labels: [detection]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is wrong?
+      options: [It reports safe code (false alarm), It missed a real problem, The text or the fix is wrong]
+    validations: {required: true}
+  - type: textarea
+    id: code
+    attributes:
+      label: The smallest code that shows it
+      description: No real secrets, and only code that you may share.
+      render: text
+    validations: {required: true}
+  - type: textarea
+    id: why
+    attributes:
+      label: What should VulnWise say, and why?
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: Version of VulnWise, placeholder: 1.0.0}

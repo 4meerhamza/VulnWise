@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vulnwise"
+description = "Finds security problems in web apps, shows the path of the attacker's data, and helps you fix them"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = [
+    "certifi",
+    "tree-sitter>=0.23",
+    "tree-sitter-javascript>=0.23",
+    "tree-sitter-typescript>=0.23",
+    "tree-sitter-php>=0.23",
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+app = ["PySide6-Essentials>=6.7", "keyring>=25"]
+semgrep = ["semgrep>=1.140"]
+dev = ["vulnwise[app]", "pytest>=8", "pyflakes", "pyinstaller>=6.10"]
+
+[project.scripts]
+vulnwise = "vulnwise.cli:main"
+
+[project.gui-scripts]
+vulnwise-gui = "vulnwise.app:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "vulnwise.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["vulnwise*"]
+
+[tool.setuptools.package-data]
+vulnwise = ["rules/*.yaml", "data/*", "gui/*.svg", "gui/*.png"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

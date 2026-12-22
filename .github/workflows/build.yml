@@ -1,0 +1,109 @@
+# Runs the tests on every push. When you push a tag such as v1.0.0, it also builds the app for
+# Windows, macOS and Linux and prepares a release (as a draft, so you can check it first).
+name: Test and build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libxcb-cursor0
+      - run: python -m pip install -e ".[dev]"
+      - if: runner.os == 'Linux'
+        run: python -m pip install "semgrep>=1.140"
+      - run: python -m pyflakes vulnwise tests scripts
+      - run: python -m pytest -q
+
+  action:                      # tries our own GitHub Action on examples with known results
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./
+        with:
+          path: corpus/javascript/safe
+      - uses: ./
+        id: vulnerable
+        continue-on-error: true
+        with:
+          path: corpus/javascript/vulnerable
+      - if: steps.vulnerable.outcome != 'failure'
+        run: exit 1
+
+  build:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, action]
+    strategy:
+      matrix:
+        include:
+          - {os: windows-latest, name: Windows}
+          - {os: macos-latest, name: macOS}
+          - {os: ubuntu-22.04, name: Linux}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libxcb-cursor0
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m PyInstaller --noconfirm packaging/vulnwise.spec
+      - name: Check and pack (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $test = Start-Process dist/VulnWise/VulnWise.exe -ArgumentList "--self-test" -Wait -PassThru
+          if ($test.ExitCode -ne 0) { exit 1 }
+          Compress-Archive dist/VulnWise VulnWise-Windows.zip
+      - name: Check and pack (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          dist/VulnWise.app/Contents/MacOS/VulnWise --self-test
+          ditto -c -k --keepParent dist/VulnWise.app VulnWise-macOS.zip
+      - name: Check and pack (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dist/VulnWise/VulnWise --self-test
+          tar -czf VulnWise-Linux.tar.gz -C dist VulnWise
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VulnWise-${{ matrix.name }}
+          path: VulnWise-${{ matrix.name }}.*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --title "VulnWise $TAG" --draft --generate-notes

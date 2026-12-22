@@ -1,0 +1,11 @@
+{
+  "name": "demo-shop-web",
+  "private": true,
+  "dependencies": {
+    "@prisma/client": "6.2.1",
+    "next": "14.2.5",
+    "openai": "5.1.0",
+    "pg": "8.13.1",
+    "react": "18.3.1"
+  }
+}

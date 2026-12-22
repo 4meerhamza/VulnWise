@@ -1,0 +1,45 @@
+name: VulnWise
+description: Finds security problems in web app code (JavaScript, TypeScript, Python, PHP) and shows the path of the attacker's data
+branding:
+  icon: shield
+  color: blue
+inputs:
+  path:
+    description: The folder to scan
+    default: "."
+  fail-on:
+    description: Fail when a problem of this severity or higher is found (high, medium, low or never)
+    default: high
+  strict:
+    description: Also fail on problems with the evidence "Potential" (true or false)
+    default: "false"
+  sarif:
+    description: Where to save the report for the Security tab of GitHub
+    default: vulnwise.sarif
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      id: python
+      with:
+        python-version: "3.12"
+        update-environment: false
+    - name: Scan with VulnWise
+      shell: bash
+      env:
+        PYTHON: ${{ steps.python.outputs.python-path }}
+        SCAN_PATH: ${{ inputs.path }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        STRICT: ${{ inputs.strict }}
+        SARIF: ${{ inputs.sarif }}
+      run: |
+        "$PYTHON" -m venv "$RUNNER_TEMP/vulnwise"
+        bin="$RUNNER_TEMP/vulnwise/bin"
+        if [ ! -d "$bin" ]; then bin="$RUNNER_TEMP/vulnwise/Scripts"; fi
+        "$bin/python" -P -m pip install --quiet --disable-pip-version-check "$GITHUB_ACTION_PATH"
+        more=()
+        if [ "$STRICT" = "true" ]; then more+=(--strict); fi
+        code=0
+        "$bin/vulnwise" scan "$SCAN_PATH" --fail-on "$FAIL_ON" "${more[@]}" -o "$SARIF" -o "$RUNNER_TEMP/vulnwise.md" || code=$?
+        if [ -f "$RUNNER_TEMP/vulnwise.md" ]; then head -c 900000 "$RUNNER_TEMP/vulnwise.md" >> "$GITHUB_STEP_SUMMARY"; fi
+        exit $code

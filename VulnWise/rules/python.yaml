@@ -1,0 +1,111 @@
+# VulnWise rules for Python. Semgrep is the second opinion here: our own analyzer
+# (core/engines/python_flow.py) also follows data across functions and files.
+rules:
+  - id: py-sql-injection
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: Text from the request becomes part of a SQL query.
+    metadata: {vuln: sqli, evidence: Likely}
+    pattern-sources: &request
+      - pattern: request.args
+      - pattern: request.form
+      - pattern: request.values
+      - pattern: request.json
+      - pattern: request.get_json(...)
+      - pattern: request.cookies
+      - pattern: request.headers
+      - pattern: request.data
+      - pattern: request.GET
+      - pattern: request.POST
+      - pattern: request.query_params
+    pattern-sanitizers: &numbers
+      - pattern: int(...)
+      - pattern: float(...)
+      - pattern: len(...)
+      - pattern: "$X.get(..., type=int)"
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $C.execute($Q, ...)
+              - pattern: $C.executemany($Q, ...)
+              - pattern: $C.executescript($Q)
+              - pattern: $M.objects.raw($Q, ...)
+          - focus-metavariable: $Q
+
+  - id: py-command-injection
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: Text from the request becomes part of a system command.
+    metadata: {vuln: cmdi, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers:
+      - pattern: shlex.quote(...)
+      - pattern: int(...)
+      - pattern: "$X.get(..., type=int)"
+    pattern-sinks:
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+      - patterns:
+          - pattern: subprocess.$F($C, ..., shell=True, ...)
+          - focus-metavariable: $C
+
+  - id: py-code-injection
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: Text from the request is run as code.
+    metadata: {vuln: codei, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers: *numbers
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: py-template-injection
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: The request controls the template itself.
+    metadata: {vuln: ssti, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers: *numbers
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: flask.render_template_string($T, ...)
+              - pattern: render_template_string($T, ...)
+              - pattern: jinja2.Template($T, ...)
+          - focus-metavariable: $T
+
+  - id: py-deserialization
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: Data from the request is loaded with a function that can run code.
+    metadata: {vuln: deser, evidence: Likely}
+    pattern-sources: *request
+    pattern-sinks:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: marshal.loads(...)
+      - patterns:
+          - pattern: yaml.load(...)
+          - pattern-not: yaml.load(..., Loader=yaml.SafeLoader)
+          - pattern-not: yaml.load(..., Loader=SafeLoader)
+
+  - id: py-ssrf
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: The request controls the address that the server connects to.
+    metadata: {vuln: ssrf, evidence: Likely}
+    pattern-sources: *request
+    pattern-sanitizers: *numbers
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: requests.$M($U, ...)
+              - pattern: urllib.request.urlopen($U, ...)
+          - focus-metavariable: $U

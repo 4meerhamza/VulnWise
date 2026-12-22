@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.env
+.env.*
+vulnwise.sarif
+
+# The tests need one such file that is not hidden. It holds no real secret.
+!tests/demo_shop/web/.env.local
