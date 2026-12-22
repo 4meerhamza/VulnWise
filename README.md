@@ -121,35 +121,6 @@ project -> collector -> analyzers -> evidence -> results, reports, Git check, ed
                           '- Project files: .env, Supabase, Firebase, lock files
 ```
 
-| Part | File |
-| --- | --- |
-| Runs a scan and merges the results | `vulnwise/core/scanner.py` |
-| Follows data in Python | `vulnwise/core/engines/python_flow.py` |
-| Follows data in JavaScript, TypeScript and PHP | `vulnwise/core/engines/flow.py`, `js_flow.py`, `php_flow.py` |
-| Lists of sources, dangerous calls and protections | `vulnwise/core/engines/*_tables.py` |
-| Keys, `.env`, databases, libraries | `secrets.py`, `project_checks.py`, `libraries.py` in the same folder |
-| Text for each problem | `vulnwise/core/catalog.py` |
-| Window, command, editor connection | `vulnwise/gui/`, `vulnwise/cli.py`, `vulnwise/mcp_server.py` |
-
-## Work on it
-
-```bash
-python -m venv .venv
-.venv\Scripts\activate               # Linux and macOS: source .venv/bin/activate
-pip install -e ".[dev]"
-python -m pytest                     # all tests
-python scripts/evaluate_corpus.py    # the labeled examples in corpus/
-```
-
-New rules are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to add one.
-
-## Publish a version
-
-1. Push to GitHub. The tests run on Windows, macOS and Linux.
-2. Push a version tag: `git tag v1.0.0` and `git push origin v1.0.0`
-3. GitHub builds the app for all three systems and prepares a draft under **Releases**. Try it, then publish it. The links
-   under [Download](#download) work as soon as the first version is published.
-
 ## Problems
 
 | What you see | What to do |
