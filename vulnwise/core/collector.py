@@ -217,7 +217,8 @@ def extract_zip(archive: Path, destination: Path) -> None:
                     continue
                 name = PurePosixPath(entry.filename.replace("\\", "/"))
                 suffix = name.suffix.lower()
-                if suffix not in LANGUAGE_BY_SUFFIX and suffix not in TEMPLATE_SUFFIXES:
+                if not (suffix in LANGUAGE_BY_SUFFIX or suffix in TEMPLATE_SUFFIXES or suffix in SETTINGS_SUFFIXES
+                        or SETTINGS_NAMES.match(name.name) or name.name in (".gitignore", ".vulnwiseignore")):
                     continue             # only unpack what will be scanned
                 if any(part.lower() in SKIP_DIRS for part in name.parts[:-1]):
                     continue

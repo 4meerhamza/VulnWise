@@ -1,11 +1,14 @@
 """Checks of files that are not program code: .env, settings, SQL, Firebase rules and libraries."""
 
 import json
+import shutil
+from pathlib import Path
 
 import pytest
 
 from vulnwise.core.engines import libraries
 from vulnwise.core.models import HIGH, LIKELY, POTENTIAL
+from vulnwise.core.scanner import scan
 
 KEY = "sk_live_" + "4eC39HqLyjWDarjtT1zdp7dc"          # split, so that key scanners do not stop at this file
 
@@ -137,3 +140,14 @@ def test_the_real_list_is_part_of_the_app():
     assert data["date"] >= "2026-01-01" and len(data["packages"]["npm"]) > 3000
     assert any(libraries.affected("14.1.0", p[4]) and p[1] == "CVE-2025-29927" for p in data["packages"]["npm"]["next"])
     assert not any(libraries.affected("14.2.25", p[4]) for p in data["packages"]["npm"]["next"] if p[1] == "CVE-2025-29927")
+
+
+# --- ZIP files ----------------------------------------------------------------------------------------
+@pytest.mark.parametrize("top", ["", "demo_shop/"])            # with and without one folder around everything
+def test_a_zip_gives_the_same_result_as_the_folder(tmp_path, top):
+    """Version 1.0.0 unpacked only the code, so .env files, database rules and libraries were not checked."""
+    shop = Path(__file__).parent / "demo_shop"
+    archive = shutil.make_archive(str(tmp_path / "shop"), "zip", shop.parent if top else shop, "demo_shop" if top else None)
+    in_zip = sorted((kind, file.removeprefix(top), line) for kind, file, line in kinds(scan(Path(archive))))
+    assert in_zip == kinds(scan(shop))
+    assert {"envfile", "rls", "library"} <= {kind for kind, _, _ in in_zip}

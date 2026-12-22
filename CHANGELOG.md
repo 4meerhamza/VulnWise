@@ -1,5 +1,12 @@
 # Changes
 
+## 1.0.1 (December 2026)
+
+**Fixed**
+
+- A project in a ZIP file is now checked completely. Version 1.0.0 skipped `.env` files, database rules and library
+  lists inside a ZIP.
+
 ## 1.0.0 (22 December 2026)
 
 **New**
