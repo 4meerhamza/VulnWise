@@ -41,8 +41,9 @@ def check_project(project: Project) -> list[Found]:
         visitor = LineChecks(module)
         visitor.visit(module.tree)
         found += visitor.found
+        guarded = _blueprint_is_protected(module)
         for function in module.functions:
-            found += check_route(function)
+            found += check_route(function, guarded)
     found += check_csrf(project)
     return found
 
@@ -221,13 +222,13 @@ def _body_text(function: Function) -> str:
     return " ".join(function.decorators) + "\n" + ast.unparse(function.node)
 
 
-def check_route(function: Function) -> list[Found]:
+def check_route(function: Function, guarded: bool) -> list[Found]:
     if not _is_page(function):
         return []
     found, file, line = [], function.module.source.rel, function.node.lineno
     text = _body_text(function)
     where = function.route or "/"
-    protected = bool(LOGIN_SIGNS.search(text)) or _blueprint_is_protected(function.module)
+    protected = guarded or bool(LOGIN_SIGNS.search(text))
     if SENSITIVE_ROUTE.search(where + "/" + function.name) and not PUBLIC_ROUTE.search(where) and not protected:
         found.append(Found("noauth", file, line, POTENTIAL,
                            f"The page {where} looks sensitive, and no login check was found in `{function.name}`."))

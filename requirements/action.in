@@ -1,0 +1,6 @@
+certifi
+tree-sitter
+tree-sitter-javascript
+tree-sitter-typescript
+tree-sitter-php
+setuptools>=77

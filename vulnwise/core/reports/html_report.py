@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
-from html import escape
+from html import escape as escape_html
 
 from ... import __version__
 from ..catalog import CATALOG, advice
 from ..models import Finding, ScanResult
+from ..safe import printable
 from .markdown_report import OPINION
 
 STYLE = """
@@ -28,6 +29,10 @@ pre b{color:var(--dye);font-weight:600}.High{color:var(--high);font-weight:600}.
 ol.path li{margin:8px 0}ol.path li>code:last-child{color:var(--soft)}
 @media print{body{background:#fff}article{border-color:#bbb}}
 """
+
+
+def escape(text: str) -> str:
+    return "\n".join(escape_html(printable(line)) for line in text.split("\n"))
 
 
 def _text(text: str) -> str:

@@ -7,6 +7,7 @@ all of them. Only the address, the model name and the key are different.
 from __future__ import annotations
 
 import json
+import re
 import ssl
 import urllib.error
 import urllib.request
@@ -65,17 +66,34 @@ class AIConfig:
         return urlparse(self.url).hostname or ""
 
     @property
+    def is_encrypted(self) -> bool:
+        return self.url.lower().startswith("https://")
+
+    @property
     def is_local(self) -> bool:
         return self.host in ("localhost", "127.0.0.1", "::1")
+
+
+def server_of(url: str) -> str:
+    """https://AI.example.com:443/v1 becomes https://ai.example.com:443. A saved key belongs to one server."""
+    try:
+        parts = urlparse(url.strip())
+        return f"{parts.scheme}://{parts.hostname}:{parts.port or {'http': 80, 'https': 443}.get(parts.scheme, 0)}" if parts.hostname else ""
+    except ValueError:
+        return ""
 
 
 def make_config(provider: str, model: str, url: str, key: str) -> AIConfig:
     known = PROVIDERS[provider]
     address = (url if provider in ("ollama", "custom") and url else known.url).strip().rstrip("/")
-    parts = urlparse(address)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    try:
+        parts = urlparse(address)
+        parts.port
+    except ValueError:
+        parts = urlparse("")
+    if parts.scheme not in ("http", "https") or not parts.hostname or re.search(r"[\s\\@]", address):
         raise AIError("Enter the address of the AI server, for example http://localhost:1234/v1")
-    config = AIConfig(provider, (model or known.model).strip(), address, key.strip())
+    config = AIConfig(provider, (model or known.model).strip(), address, "" if provider == "ollama" else key.strip())
     if parts.scheme == "http" and config.key and not config.is_local:
         raise AIError("This address starts with http://, so your key would be sent without encryption. Use https://")
     if not config.model:
@@ -151,7 +169,7 @@ def _send(request, config: AIConfig, timeout: int) -> dict:
             raise AIError("Ollama is not running. Start the Ollama app and try again.") from error
         reason = getattr(error, "reason", error)
         raise AIError(f"No answer from {config.host}: {reason}") from error
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise AIError(f"{config.host} sent an answer that VulnWise cannot read.") from error
     if not isinstance(data, dict):
         raise AIError(f"{config.host} sent an answer that VulnWise cannot read.")
@@ -164,7 +182,7 @@ def _explain_status(error: urllib.error.HTTPError, config: AIConfig) -> str:
         detail = detail[0] if isinstance(detail, list) and detail else detail
         detail = detail.get("error", detail)
         detail = detail.get("message", "") if isinstance(detail, dict) else str(detail)
-    except (ValueError, AttributeError, OSError):
+    except (ValueError, AttributeError, OSError, RecursionError):
         detail = ""
     if error.code in (401, 403):
         return f"{config.host} did not accept the API key ({error.code}). Check it in Settings."

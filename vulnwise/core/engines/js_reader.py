@@ -10,7 +10,7 @@ import tree_sitter_javascript
 import tree_sitter_typescript
 
 from ..collector import SourceFile
-from .tree import (Arr, ArrPat, Assign, Block, Call, Choice, ClassDef, Compare, Const, Fn, FnDef, Group, If, Index,
+from .tree import (SURPRISES, Arr, ArrPat, Assign, Block, Call, Careful, Choice, ClassDef, Compare, Const, Fn, FnDef, Group, If, Index,
                    Join, Jsx, Jump, Let, Logic, Loop, Member, Module, Name, Not, Obj, ObjPat, Param, Return, Switch,
                    Tagged, Throw, Try)
 
@@ -36,7 +36,7 @@ def read(source: SourceFile) -> Module:
     return Reader(source).module(root)
 
 
-class Reader:
+class Reader(Careful):
     def __init__(self, source: SourceFile):
         self.m = Module(source)
         self.cls = ""
@@ -89,7 +89,10 @@ class Reader:
     def statement(self, node) -> list:
         handler = getattr(self, "s_" + node.type, None)
         if handler:
-            result = handler(node)
+            try:
+                result = handler(node)
+            except SURPRISES:
+                return self.block(node) if self.surprised() else []
             return result if isinstance(result, list) else [result] if result is not None else []
         if node.type.endswith(("_statement", "_declaration")) or node.type == "ERROR":
             return self.block(node)
@@ -425,7 +428,11 @@ class Reader:
             return Const(None, 0)
         handler = getattr(self, "e_" + node.type, None)
         if handler:
-            return handler(node, name) if node.type in NAMED else handler(node)
+            try:
+                return handler(node, name) if node.type in NAMED else handler(node)
+            except SURPRISES:
+                if not self.surprised():
+                    return Const(None, self.line(node))
         return Group([self.expr(c) for c in self.kids(node)], self.line(node))
 
     def e_identifier(self, node):

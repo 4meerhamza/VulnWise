@@ -56,7 +56,7 @@ PRE = {"dev": -4, "a": -3, "alpha": -3, "canary": -3, "b": -2, "beta": -2, "c": 
 
 
 def version_key(text: str) -> tuple:
-    text = text.strip().lstrip("vV=").partition("+")[0].lower()
+    text = text[:80].strip().lstrip("vV=").partition("+")[0].lower()      # Python refuses numbers with thousands of digits
     main = re.match(r"\d+(?:\.\d+)*", text)
     numbers = [int(n) for n in main.group(0).split(".")] if main else [0]
     while len(numbers) < 4:
@@ -95,10 +95,10 @@ def line_of(source: SourceFile, name: str) -> int:
 def _json(source: SourceFile) -> dict:
     try:
         data = json.loads(source.text)
-    except ValueError:
+    except (ValueError, RecursionError):
         try:                                              # bun.lock allows commas at the end of a list
-            data = json.loads(re.sub(r",(\s*[}\]])", r"\1", source.text))
-        except ValueError:
+            data = json.loads(re.sub(r",(\s{0,200}[}\]])", r"\1", source.text))
+        except (ValueError, RecursionError):
             return {}
     return data if isinstance(data, dict) else {}
 
@@ -126,8 +126,8 @@ def read_package_lock(source: SourceFile, direct: dict) -> list[Library]:
 def read_yarn(source: SourceFile, direct: dict) -> list[Library]:
     out = []
     for block in re.split(r"\n(?=\S)", source.text):
-        head = re.match(r'"?((?:@[^/"\s]+/)?[^@"\s,]+)@([^\n]+):', block)
-        version = re.search(r'^\s+version:?\s+"?([^"\s]+)', block, re.M)
+        head = re.match(r'"?((?:@[^/"\s]+/)?[^@"\s,]+)@([^\n]+):', block[:2000])
+        version = re.search(r'^[ \t]+version:?[ \t]+"?([^"\s]+)', block[:20_000], re.M)
         if head and version and "workspace:" not in head.group(2):
             wanted = direct.get(head.group(1), ("",))[0]
             out.append(Library("npm", head.group(1), version.group(1), source.rel, 0, bool(wanted) and wanted in head.group(2)))
@@ -137,9 +137,9 @@ def read_yarn(source: SourceFile, direct: dict) -> list[Library]:
 def read_pnpm(source: SourceFile, direct: dict) -> list[Library]:
     out, seen = [], set()
     chosen = {}
-    for match in re.finditer(r"^\s+'?((?:@[^/'\s]+/)?[^@'\s:]+)'?:\n\s+specifier: [^\n]+\n\s+version: '?([\w.\-+]+)", source.text, re.M):
+    for match in re.finditer(r"^ {1,30}'?((?:@[^/'\s]{1,100}/)?[^@'\s:]{1,200})'?:\n {1,30}specifier: [^\n]{1,500}\n {1,30}version: '?([\w.\-+]{1,80})", source.text, re.M):
         chosen.setdefault(match.group(1), set()).add(match.group(2))
-    for match in re.finditer(r"^  '?/?((?:@[^/'\s]+/)?[^@'\s/(]+)[@/](\d[\w.\-+]*)[^\n]*:\s*(?:\{\})?$", source.text, re.M):
+    for match in re.finditer(r"^  '?/?((?:@[^/'\s]{1,100}/)?[^@'\s/(]{1,200})[@/](\d[\w.\-+]{0,80})[^\n]{0,1000}:[ \t]{0,9}(?:\{\})?$", source.text, re.M):
         spot = match.group(1), match.group(2)
         if spot not in seen:
             seen.add(spot)
@@ -160,7 +160,7 @@ def read_bun(source: SourceFile, direct: dict) -> list[Library]:
 
 def read_toml_lock(source: SourceFile, direct: dict) -> list[Library]:
     return [Library("PyPI", name, version, source.rel, 0, not direct or _python_name(name) in direct) for name, version in
-            re.findall(r'\[\[package\]\]\s*\nname = "([^"]+)"\s*\nversion = "([^"]+)"', source.text)]
+            re.findall(r'\[\[package\]\][ \t\r]{0,9}\nname = "([^"\n]{1,200})"[ \t\r]{0,9}\nversion = "([^"\n]{1,80})"', source.text)]
 
 
 def read_pipfile_lock(source: SourceFile, direct: dict) -> list[Library]:
@@ -194,7 +194,7 @@ def _python_name(name: str) -> str:
 
 def lowest(wanted: str) -> tuple[str, str] | None:
     """`^14.1.0` becomes ("14.1.0", "^")."""
-    wanted = str(wanted).strip()
+    wanted = re.sub(r"\s+", "", str(wanted)[:120])
     match = re.match(r"(?:npm:(?:@?[^@]+)@)?\s*([\^~]|>=|==|=|v)?\s*v?(\d+(?:\.\d+)*(?:[-.]?(?:a|b|rc|alpha|beta|canary)[\w.\-]*)?)\s*$", wanted)
     if not match:
         match = re.match(r"([\^~]|>=|~=)\s*(\d+(?:\.\d+)*)", wanted)
@@ -216,7 +216,7 @@ def direct_npm(source: SourceFile) -> dict:
 def read_requirements(source: SourceFile) -> list[Library]:
     out = []
     for number, line in enumerate(source.lines, 1):
-        match = re.match(r"\s*([A-Za-z0-9][\w.\-]*)\s*(?:\[[^\]]*\])?\s*(==|>=|~=|<=|<)\s*([\w.]+)", line)
+        match = re.match(r"([A-Za-z0-9][\w.\-]*)\s*(?:\[[^\]]*\])?\s*(==|>=|~=|<=|<)\s*([\w.]+)", re.sub(r"\s+", "", line[:300]))
         if match:
             sign = {"==": "", "~=": "~", "<=": "<"}.get(match.group(2), match.group(2))
             out.append(Library("PyPI", match.group(1), match.group(3), source.rel, number, range=sign))
@@ -226,12 +226,27 @@ def read_requirements(source: SourceFile) -> list[Library]:
 def read_pyproject(source: SourceFile) -> list[Library]:
     out = []
     for number, line in enumerate(source.lines, 1):
-        match = re.match(r"""\s*["']([A-Za-z0-9][\w.\-]*)(?:\[[^\]]*\])?\s*(==|>=|~=)\s*([\w.]+)[^"']*["']""", line) \
-            or re.match(r"""\s*([A-Za-z0-9][\w.\-]*)\s*=\s*(?:\{[^}]*version\s*=\s*)?["'](\^|~|==|>=)?(\d[\w.]*)["']""", line)
+        line = re.sub(r"\s+", "", line[:300])
+        match = re.match(r"""["']([A-Za-z0-9][\w.\-]*)(?:\[[^\]]*\])?\s*(==|>=|~=)\s*([\w.]+)[^"']*["']""", line) \
+            or re.match(r"""([A-Za-z0-9][\w.\-]*)\s*=\s*(?:\{[^}]*version\s*=\s*)?["'](\^|~|==|>=)?(\d[\w.]*)["']""", line)
         if match and match.group(1).lower() not in ("version", "python", "requires-python", "line-length", "target-version"):
             out.append(Library("PyPI", match.group(1), match.group(3), source.rel, number,
                                range={"==": "", None: "", "~=": "~"}.get(match.group(2), match.group(2))))
     return out
+
+
+def _part(source: SourceFile, name: str) -> dict:
+    part = _json(source).get(name)
+    return part if isinstance(part, dict) else {}
+
+
+def _careful(reader, source: SourceFile, names: dict) -> list[Library]:
+    """A lock file can hold anything, for example a number where a name should be. That must not stop the scan."""
+    try:
+        read = reader(source, names)
+    except (AttributeError, TypeError, KeyError, IndexError, ValueError, RecursionError):
+        return []
+    return [lib for lib in read if isinstance(lib.name, str) and isinstance(lib.version, str) and lib.name and lib.version]
 
 
 # --- Putting it together ---------------------------------------------------------------------------
@@ -248,7 +263,7 @@ def check_libraries(sources: list[SourceFile]) -> list[Found]:
         package = files.get("package.json")
         direct = direct_npm(package) if package else {}
         composer = files.get("composer.json")
-        php_direct = {**(_json(composer).get("require") or {}), **(_json(composer).get("require-dev") or {})} if composer else {}
+        php_direct = {name: str(wanted) for part in ("require", "require-dev") for name, wanted in _part(composer, part).items()} if composer else {}
         python_files = [f for n, f in files.items() if REQUIREMENTS.search(f.rel)]
         python = [lib for f in python_files for lib in read_requirements(f)]
         project = files.get("pyproject.toml") or files.get("pipfile")
@@ -259,7 +274,7 @@ def check_libraries(sources: list[SourceFile]) -> list[Found]:
                 continue
             names = direct if "npm" in name or reader in (read_package_lock, read_yarn, read_pnpm, read_bun) else \
                 php_direct if name == "composer.lock" else python_direct
-            read = reader(files[name], names)
+            read = _careful(reader, files[name], names)
             python_locked |= bool(read) and read[0].system == "PyPI"
             for lib in read:
                 place = package if lib.system == "npm" else composer if lib.system == "Packagist" else project
@@ -281,10 +296,13 @@ def check_libraries(sources: list[SourceFile]) -> list[Found]:
 
 
 def _judge(libraries: list[Library]) -> list[Found]:
-    packages, found, done = database()["packages"], [], set()
+    packages, found, done, known = database()["packages"], [], set(), {}
     for lib in sorted(libraries, key=lambda item: not item.direct):
         name = _python_name(lib.name) if lib.system == "PyPI" else lib.name.lower()
-        problems = [p for p in packages.get(lib.system, {}).get(name, ()) if affected(lib.version, p[4])]
+        key = lib.system, name, lib.version
+        if key not in known:
+            known[key] = [p for p in packages.get(lib.system, {}).get(name, ()) if affected(lib.version, p[4])]
+        problems = known[key]
         if lib.place is not None:
             lib.file = lib.place.rel
         if not problems or (lib.system, name, lib.version, lib.file) in done:

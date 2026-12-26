@@ -295,3 +295,20 @@ def walk(node):
         elif hasattr(item, "__slots__") and hasattr(item, "line"):
             yield item
             stack.extend(getattr(item, name) for name in item.__slots__ if name not in ("line", "marks"))
+
+
+# --- Broken syntax -----------------------------------------------------------------------------
+SURPRISES = (AttributeError, IndexError, KeyError, TypeError, ValueError)        # what happens when a part of the code is missing
+
+
+class Careful:
+    """The base of both readers. In broken code, a loop can have three names or none. One strange line must not stop the scan of
+    the whole project, so its parts are read one by one instead. The user is told that the file could be read only in part."""
+
+    surprises = 0
+
+    def surprised(self) -> bool:
+        """May the parts be read again? Not after many surprises, because every level of the code would double the work."""
+        self.m.broken = True
+        self.surprises += 1
+        return self.surprises <= 200

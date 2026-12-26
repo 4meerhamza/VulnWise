@@ -16,6 +16,7 @@ vulnwise scan                              # this folder
 vulnwise scan my-project                   # a folder, a ZIP or one file
 vulnwise scan . -o report.html -o r.sarif  # reports: .html, .md, .json, .sarif
 vulnwise scan . --fail-on medium --strict  # stricter
+vulnwise scan . --no-ignore                # also what .vulnwiseignore and "vulnwise: ignore" comments hide
 ```
 
 | Exit code | Meaning |
@@ -30,13 +31,13 @@ vulnwise scan . --fail-on medium --strict  # stricter
 vulnwise hook install my-project
 ```
 
-From now on, `git push` first scans the project and stops when it finds a serious problem. Skip it once with
+From now on, `git push` first scans the commits that you push and stops when it finds a serious problem, or when the check cannot
+run. Changes that are not committed yet do not count. Skip it once with
 `git push --no-verify`. Remove it with `vulnwise hook remove my-project`.
 
 ## GitHub Action
 
-Save this as `.github/workflows/security.yml` in the project that you want to check. Replace `YOUR-NAME` with the GitHub
-account that holds VulnWise.
+Save this as `.github/workflows/security.yml` in the project that you want to check.
 
 ```yaml
 name: Security
@@ -48,9 +49,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: YOUR-NAME/VulnWise@v1.0.0
+      - uses: 4meerhamza/VulnWise@v1.0.2
         with:
           fail-on: high
+          # no-ignore: "true"      # for public projects: a stranger cannot hide a problem with an ignore comment
 ```
 
 The result is on the summary page of the run. To see the problems in the **Security** tab too, add the permission

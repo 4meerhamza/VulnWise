@@ -16,10 +16,13 @@ inputs:
   sarif:
     description: Where to save the report for the Security tab of GitHub
     default: vulnwise.sarif
+  no-ignore:
+    description: 'Do not respect .vulnwiseignore and "vulnwise: ignore" comments (true or false). Use it for pull requests from people you do not know'
+    default: "false"
 runs:
   using: composite
   steps:
-    - uses: actions/setup-python@v7
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
       id: python
       with:
         python-version: "3.12"
@@ -32,13 +35,16 @@ runs:
         FAIL_ON: ${{ inputs.fail-on }}
         STRICT: ${{ inputs.strict }}
         SARIF: ${{ inputs.sarif }}
+        NO_IGNORE: ${{ inputs.no-ignore }}
       run: |
         "$PYTHON" -m venv "$RUNNER_TEMP/vulnwise"
         bin="$RUNNER_TEMP/vulnwise/bin"
         if [ ! -d "$bin" ]; then bin="$RUNNER_TEMP/vulnwise/Scripts"; fi
-        "$bin/python" -P -m pip install --quiet --disable-pip-version-check "$GITHUB_ACTION_PATH"
+        "$bin/python" -P -m pip install --quiet --disable-pip-version-check --require-hashes -r "$GITHUB_ACTION_PATH/requirements/action.txt"
+        "$bin/python" -P -m pip install --quiet --disable-pip-version-check --no-deps --no-build-isolation "$GITHUB_ACTION_PATH"
         more=()
         if [ "$STRICT" = "true" ]; then more+=(--strict); fi
+        if [ "$NO_IGNORE" = "true" ]; then more+=(--no-ignore); fi
         code=0
         "$bin/vulnwise" scan "$SCAN_PATH" --fail-on "$FAIL_ON" "${more[@]}" -o "$SARIF" -o "$RUNNER_TEMP/vulnwise.md" || code=$?
         if [ -f "$RUNNER_TEMP/vulnwise.md" ]; then head -c 900000 "$RUNNER_TEMP/vulnwise.md" >> "$GITHUB_STEP_SUMMARY"; fi

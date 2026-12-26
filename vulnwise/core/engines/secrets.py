@@ -44,7 +44,7 @@ PLACEHOLDER = re.compile(
 
 # name = "value"   name: "value"   $name = 'value'   'name' => 'value'   define('NAME', 'value')
 ASSIGNMENT = re.compile(
-    r"""(?P<set>\b(?:define|set|put|config|putenv)\s*\(\s*)?['"]?(?P<name>[A-Za-z_$][\w$.\-]*)['"]?\s*(?:=>|:|=|(?P<comma>,))\s*"""
+    r"""(?<![\w$.\-])(?P<set>(?:define|set|put|config|putenv)\s{0,9}\(\s{0,9})?['"]?(?P<name>[A-Za-z_$][\w$.\-]*)['"]?\s{0,50}(?:=>|:|=|(?P<comma>,))\s{0,50}"""
     r"""(?P<q>['"`])(?P<value>[^'"`\n]{1,200})(?P=q)""")
 CONNECT = re.compile(r"\b(?:mysqli_connect|new\s+mysqli|new\s+PDO)\s*\(")
 
@@ -75,7 +75,7 @@ def looks_like_secret_value(value: str) -> bool:
 
 # Most lines hold nothing that looks like a secret. This one quick test saves a lot of time.
 QUICK = re.compile(r"(?i)pass|pwd|secret|token|key|auth|akia|asia|gh[pousr]_|aiza|xox|k_live_|whsec_|sk-|gsk_|hf_|r8_|re_|sg\.|sb[p_]|"
-                   r"vc[pk]_|npm_|:aa|private|eyj|://")
+                   r"vc[pk]_|npm_|:aa|private|eyj|://|credential|bearer|basic")
 
 
 def find_known_key(line: str) -> tuple[str, str] | None:
@@ -135,7 +135,17 @@ def find_in_text(line: str) -> tuple[str, str] | None:
     return None
 
 
-TRANSLATIONS = re.compile(r"(?:^|/)(?:locales?|i18n|lang|languages?|translations?|messages)/|(?:^|/)[a-z]{2}(?:[-_][A-Z]{2})?\.(?:json|[jt]s)$")
+# en.json and de-AT.ts hold translations. Only real languages count: db.js, ai.ts and pg.js are program code.
+LANGUAGE = "ar|bg|bn|ca|cs|cy|da|de|el|en|es|et|eu|fa|fi|fr|ga|gl|he|hi|hr|hu|id|is|it|ja|ka|kk|ko|lt|lv|mk|mn|ms|nb|ne|nl|nn|no|pl|pt|ro|ru|sk|sl|sq|sr|sv|sw|ta|te|th|tr|uk|ur|uz|vi|zh"
+TRANSLATION_FOLDER = re.compile(r"(?:^|/)(?:locales?|i18n|lang|languages?|translations?|messages)/", re.I)
+TRANSLATION_FILE = re.compile(rf"(?:^|/)(?:{LANGUAGE})(?:[-_][A-Za-z]{{2,4}})?\.(?:json|[jt]s)$")
+
+
+def is_label(rel: str, value: str) -> bool:
+    """In a translation file, `password: "Kennwort-eingeben"` is a text for people. Outside of a folder for translations, a value
+    that looks random still counts, because id.ts and it.js can be program code as well."""
+    return bool(TRANSLATION_FOLDER.search(rel)) or bool(TRANSLATION_FILE.search(rel)) and not (
+        re.search(r"\d", value) and entropy(value) > 3 and ":" not in value)
 
 
 def public_by_design(lines: list[str], number: int, kind: str) -> bool:
@@ -156,4 +166,123 @@ def mask(text: str, secret: str) -> str:
     """Hide a secret, so reports and AI requests never contain it."""
     if not secret or len(secret) < 4:
         return text
-    return text.replace(secret, secret[:2] + "\u2022" * 8)
+    return text.replace(secret, _dots(secret))
+
+
+# --- Hiding everything that could be a secret --------------------------------------------------------
+# Finding a secret needs care, because a false alarm costs time. Hiding one does not: when in doubt, it is hidden.
+DOTS = "\u2022" * 8
+KEY_START = re.compile(r"-----BEGIN [A-Z ]{0,30}PRIVATE KEY(?: BLOCK)?-----|--\u2022{8}")        # the second form is in old saved scans
+KEY_END = re.compile(r"-----END [A-Z ]{0,30}PRIVATE KEY(?: BLOCK)?-----")
+ADDRESS_LOGIN = re.compile(r"\b(?P<start>[A-Za-z][A-Za-z0-9+.\-]{1,20}://[^\s:/@'\"`]{0,100}:)(?P<value>[^\s@/'\"`]{1,300})(?=@)")
+HEADER = re.compile(r"\b(?P<start>(?:Bearer|Basic|Token)\s{1,5})(?P<value>[^\s\"'`,;<>{}$()\[\]]{12,})", re.I)
+ANY_TOKEN = re.compile(r"\beyJ[\w\-]{10,}(?:\.[\w\-]*){1,4}")
+QUOTED = re.compile(
+    r"""(?P<start>(?<![\w$.\-])['"\[]{0,2}(?P<name>[A-Za-z_$][\w$.\-]{0,80})['"\]]{0,2}\)?\s{0,20}(?:[?!]?:\s{0,5}[A-Za-z][\w.<>\[\]| ]{0,60}(?==)|)(?:===?|!==?|=>|:=|\?\?=?|\|\|=?|\bor\b|\+=|\?:|:|=|,)\s{0,20}[bru]{0,2})"""
+    r"""(?P<q>\"\"\"|\'\'\'|['"`])(?P<value>(?:\\.|(?!(?P=q))[^\\\n]){1,3000})""")
+PLAIN = re.compile(r"""(?P<start>(?<![\w$.\-])(?P<name>[A-Za-z_][\w.\-]{0,80})\s{0,20}[:=]\s{0,20})(?P<value>[^\s'"`{\[$<|>&#][^\n]{0,3000})""")
+
+
+# To hide a value, the end of the name is enough: USERPASSWORD, sessiontoken, my_api_key, API_KEYS
+HIDDEN_NAME = re.compile(r"(?:passw(?:or)?d|pwd|passphrase|passcode|secret|token|credential|(?:api|access|private|secret|encryption|signing|auth|master|service|account)_?key|"
+                         r"db_?pass|client_?secret)s?$", re.I)
+LIST = re.compile(r"""(?<![\w$.\-])['"]?(?P<name>[A-Za-z_$][\w$.\-]{0,80})['"]?\s{0,20}(?:=>|:|=)\s{0,20}[\[({]""")
+
+
+OPTION = re.compile(r"(?P<start>(?:[?&]|(?<![\w\-])--?)[\w\-]{0,30}(?:password|passwd|pwd|token|secret|key)(?:=|\s{1,3}(?![\-|&<>])))(?P<value>[^\s&\"'`;,)}\]$<{]{6,300})", re.I)
+UNFINISHED = re.compile(r"""(?<![\w$.\-])['"]?(?P<name>[A-Za-z_$][\w$.\-]{0,80})['"]?\s{0,20}(?::\s{0,5}\w{1,30}\s{0,5})?(?:=>|:|=|,)\s{0,20}[(\[{]?\s{0,20}\\?\s{0,20}$""")
+
+
+def hide_strings(text: str) -> str:
+    """Hides every text in quotation marks, but not short ones and no templates."""
+    return re.sub(r"""(['"`])([^'"`\n]{6,3000})(?:\1|$)""", lambda m: m[1] + _dots(m[2]) + m[1], text)
+
+
+def goes_on(line: str) -> bool:
+    """Does the line end after the name of a secret, so that its value is on the next line?"""
+    match = UNFINISHED.search(line[-200:])
+    return bool(match) and _hidden_name(match["name"])
+
+
+def _hidden_name(name: str) -> bool:
+    return looks_like_secret_name(name) or bool(HIDDEN_NAME.search(camel_to_snake(name.lstrip("$").rpartition(".")[2]).replace("-", "_")))
+
+
+def _dots(value: str) -> str:
+    return value[:2] + DOTS if len(value) >= 8 else DOTS
+
+
+def _hide_value(match: re.Match) -> str:
+    value = match["value"]
+    if value.startswith(("${", "{{", "<", "%", "$(")) or value.lower() == match["name"].lower() \
+            or not any(_hidden_name(word) for word in re.findall(r"[A-Za-z_$][\w$.\-]*", match["start"])):       # "old: const password ="
+        return match.group(0)
+    if "q" in match.re.groupindex and match.end() == len(match.string) < 3900 and match["q"] in "'\"":
+        return match.group(0)                    # "WHERE token = " + x: the quotation mark closes a text, it does not open one
+    return match["start"] + (match["q"] if "q" in match.re.groupindex else "") + _dots(value)
+
+
+def hide_in_line(line: str, plain: bool = False) -> str:
+    """Hides everything in this line that has the shape or the name of a secret. `plain` is for settings files, where
+    values have no quotation marks."""
+    begin = KEY_START.search(line)
+    if begin:
+        end = KEY_END.search(line, begin.end())
+        if line[begin.end():end.start() if end else len(line)].strip():
+            line = line[:begin.end()] + DOTS + (line[end.start():] if end else "")
+    if not QUICK.search(line):
+        return line
+    for name, pattern in KNOWN_KEYS:
+        if name != "private key":
+            line = pattern.sub(lambda m: _dots(m.group(0)), line)
+    line = ANY_TOKEN.sub(lambda m: _dots(m.group(0)), line)
+    line = ADDRESS_LOGIN.sub(lambda m: m.group(0) if m["value"].startswith(("$", "{", "<", "%")) else m["start"] + DOTS, line)
+    line = HEADER.sub(lambda m: m["start"] + _dots(m["value"]), line)
+    line = QUOTED.sub(_hide_value, line)
+    for opened in LIST.finditer(line):               # API_KEYS = ["...", "..."]
+        if opened["name"][-1] in "sS" and _hidden_name(opened["name"]):
+            stop = re.search(r"[\])}]", line[opened.end():])
+            stop = opened.end() + stop.start() if stop else len(line)
+            line = line[:opened.end()] + hide_strings(line[opened.end():stop]) + line[stop:]
+            break
+    line = OPTION.sub(lambda m: m["start"] + _dots(m["value"]), line)
+    return PLAIN.sub(_hide_value, line) if plain else line
+
+
+class Values:
+    """Finds many known secrets in a text at once. Searching for them one by one would take hours with thousands of them."""
+
+    def __init__(self, values):
+        self.values = {value for value in values if len(value) >= 6}
+        self.lengths: dict[str, list[int]] = {}
+        for value in self.values:
+            self.lengths.setdefault(value[:5], []).append(len(value))
+        self.lengths = {start: sorted(set(lengths), reverse=True)[:50] for start, lengths in self.lengths.items()}
+
+    def hide(self, text: str) -> str:
+        if not self.values:
+            return text
+        out, place, last = [], 0, 0
+        while place < len(text) - 5:
+            for length in self.lengths.get(text[place:place + 5], ()):
+                if text[place:place + length] in self.values:
+                    out += [text[last:place], _dots(text[place:place + length])]
+                    place = last = place + length
+                    break
+            else:
+                place += 1
+        return "".join(out) + text[last:] if out else text
+
+
+def key_lines(lines: list[str]) -> set[int]:
+    """The numbers of the lines between BEGIN PRIVATE KEY and END PRIVATE KEY."""
+    found, inside = set(), 0
+    for number, line in enumerate(lines, 1):
+        if inside:
+            if KEY_END.search(line) or number - inside > 400:
+                inside = 0
+            else:
+                found.add(number)
+        elif KEY_START.search(line) and not KEY_END.search(line):
+            inside = number
+    return found

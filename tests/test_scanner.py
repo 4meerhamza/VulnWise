@@ -90,6 +90,7 @@ def test_skipped_folders_and_links(tmp_path):
     for folder in ("node_modules/x", "venv/lib", ".git"):
         (project / folder).mkdir(parents=True)
         (project / folder / "a.py").write_text("eval(input())", encoding="utf-8")
+    (project / "venv" / "pyvenv.cfg").write_text("home = /usr/bin", encoding="utf-8")
     (project / "ok.py").write_text("print(1)", encoding="utf-8")
     try:
         (project / "link.py").symlink_to(tmp_path / "secret.py")

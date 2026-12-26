@@ -89,6 +89,7 @@ class ScanResult:
     engines: list[str] = field(default_factory=list)
     scan_id: int | None = None
     libraries_from: str = ""     # date of the list of known security holes
+    kind: int = 1                # how fingerprints were made; scans of different kinds cannot be compared
 
     @property
     def total_files(self) -> int:
@@ -106,12 +107,15 @@ class ScanResult:
         return cls(**data)
 
 
-def make_fingerprint(vuln_id: str, file: str, code: str, occurrence: int) -> str:
+FINGERPRINT_KIND = 2             # 2: since version 1.0.2, with the path of the data and the function around it
+
+
+def make_fingerprint(vuln_id: str, file: str, code: str, occurrence: int, around: tuple[str, ...] = ()) -> str:
     """An ID that stays the same when lines above the finding are added or removed.
 
-    It uses the code itself instead of the line number, so a finding can be
-    recognised again in the next scan.
+    It uses the code itself instead of the line number, so a finding can be recognised again in the next scan.
+    `around` holds the evidence, the path of the data and the start of the function. A decision such as "not a problem" is
+    stored under this ID, so it must not be carried over to the same line in another place or with other data.
     """
-    squeezed = re.sub(r"\s+", " ", code).strip()
-    raw = f"{vuln_id}|{file}|{squeezed}|{occurrence}"
+    raw = "|".join([vuln_id, file, *(re.sub(r"\s+", " ", part).strip() for part in (code, *around)), str(occurrence)])
     return hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:20]

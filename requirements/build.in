@@ -1,0 +1,12 @@
+certifi
+tree-sitter
+tree-sitter-javascript
+tree-sitter-typescript
+tree-sitter-php
+PySide6-Essentials>=6.7
+keyring>=25
+pyinstaller>=6.10
+pytest>=8
+pyflakes
+setuptools>=77
+wheel

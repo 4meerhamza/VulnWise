@@ -189,13 +189,12 @@ class MainWindow(QMainWindow):
             return
         s = self.settings
         try:
-            config = make_config(s.ai_provider, s.ai_model, s.ai_url, load_key(s.ai_provider))
+            config = make_config(s.ai_provider, s.ai_model, s.ai_url, load_key(s.ai_provider, s.ai_url))
         except AIError as error:
             for finding in findings[:1]:
                 self.results_page.ai_failed(finding.fingerprint, str(error))
             return
-        if not config.is_local and config.host not in self.agreed_hosts and not self._ask_to_send(config.host,
-                                                                                                 len(findings)):
+        if not config.is_local and config.host not in self.agreed_hosts and not self._ask_to_send(config, len(findings)):
             return
         worker = AIWorker(findings, config, self.storage, fresh)
         worker.answered.connect(self.results_page.ai_answered)
@@ -205,7 +204,8 @@ class MainWindow(QMainWindow):
         self.results_page.ai_started(findings)
         worker.start()
 
-    def _ask_to_send(self, host: str, count: int) -> bool:
+    def _ask_to_send(self, config, count: int) -> bool:
+        host = config.host
         question = QMessageBox(self)
         question.setWindowTitle("Send code to an online AI?")
         question.setTextFormat(Qt.TextFormat.PlainText)
@@ -213,7 +213,9 @@ class MainWindow(QMainWindow):
         question.setInformativeText(
             f"For {'this finding' if count == 1 else f'each of these {count} findings'} it sends the lines around the "
             "problem, the path of the data and short functions on that path. Passwords and keys that VulnWise "
-            "recognised are hidden first. Continue only if you may share this code.")
+            "recognised are hidden first. Continue only if you may share this code."
+            + ("" if config.is_encrypted else "\n\nThe address starts with http://, so the code is sent without encryption. Others in "
+                                              "the same network could read it."))
         send = question.addButton("Send", QMessageBox.ButtonRole.AcceptRole)
         question.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
         remember = QCheckBox("Do not ask again until I close VulnWise")

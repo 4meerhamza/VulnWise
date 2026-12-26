@@ -14,6 +14,7 @@ import secrets
 
 from ..catalog import CATALOG
 from ..models import Finding
+from ..safe import printable, without
 
 OPINIONS = ("true_positive", "false_positive", "unsure")
 
@@ -81,7 +82,7 @@ def build_prompt(finding: Finding, marker: str | None = None) -> str:
         parts.append(helper.code)
     parts.append(f"</{marker}>")
     parts.append("\nWrite the JSON object now.")
-    return "\n".join(parts)
+    return "\n".join(printable(part) for part in parts)
 
 
 class BadAnswer(Exception):
@@ -90,13 +91,13 @@ class BadAnswer(Exception):
 
 def read_answer(text: str) -> dict:
     """Check the answer. Models sometimes add text or ``` around the JSON."""
-    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+    text = without(text, "<think>", "</think>")
     decoder = json.JSONDecoder()
     data = None
-    for match in re.finditer(r"\{", text):
+    for match in list(re.finditer(r"\{", text))[:2000]:
         try:
             candidate, _ = decoder.raw_decode(text[match.start():])
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(candidate, dict) and "explanation" in candidate:
             data = candidate

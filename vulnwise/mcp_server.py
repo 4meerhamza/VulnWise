@@ -7,13 +7,15 @@ Nothing is sent to the internet by VulnWise. The editor's own AI does see the fi
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
 from . import __version__
 from .core.catalog import CATALOG
-from .core.fix_prompt import fix_prompt
+from .core.fix_prompt import DATA, fix_prompt
 from .core.models import LIKELY, SEVERITY_ORDER, ScanResult
+from .core.safe import printable
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_LISTED = 60
@@ -48,7 +50,8 @@ class Server:
 
     def handle(self, message: dict) -> dict | None:
         """Returns the answer, or None when the message needs no answer."""
-        number, method, params = message.get("id"), message.get("method"), message.get("params") or {}
+        number, method, params = message.get("id"), message.get("method"), message.get("params")
+        params = params if isinstance(params, dict) else {}
         if number is None:
             return None
         try:
@@ -61,7 +64,7 @@ class Server:
             elif method == "tools/list":
                 result = {"tools": TOOLS}
             elif method == "tools/call":
-                result = self.call(params.get("name"), params.get("arguments") or {})
+                result = self.call(params.get("name"), params["arguments"] if isinstance(params.get("arguments"), dict) else {})
             else:
                 return {"jsonrpc": "2.0", "id": number, "error": {"code": -32601, "message": f"Unknown method: {method}"}}
         except Exception as error:              # the editor should see the reason, and the server must keep running
@@ -81,12 +84,14 @@ class Server:
     def scan(self, path: Path, only_likely: bool) -> dict:
         from .core.reports import findings_for_report
         from .core.scanner import scan
+        if re.match(r"[\\/]{2}(?!wsl)", str(path), re.I):       # Windows would log in to that computer with the user's name
+            return _text("Folders on other computers are not scanned. Use a folder on this computer.", failed=True)
         if not path.is_absolute() or not path.exists():
             return _text(f"{path} is not the full path of a folder that exists.", failed=True)
         self.last = scan(path)
         findings = [f for f in findings_for_report(self.last) if not only_likely or f.evidence == LIKELY]
         findings.sort(key=lambda f: (SEVERITY_ORDER[f.severity], f.evidence != LIKELY))
-        lines = [f"{len(findings)} problem(s) to look at in {self.last.total_files} code file(s)."]
+        lines = [f"{len(findings)} problem(s) to look at in {self.last.total_files} code file(s).", DATA]
         lines += [f"{f.id} [{f.severity}, {f.evidence}] {CATALOG[f.vuln_id].title} in {f.file}:{f.line}. {f.message}"
                   for f in findings[:MAX_LISTED]]
         if len(findings) > MAX_LISTED:
@@ -96,7 +101,7 @@ class Server:
             lines.append("Use explain_finding with an ID for the path of the data and the fix. 'Potential' means that a human should check it.")
         else:
             lines.append("This does not prove that the code is safe. A scanner cannot see every kind of mistake.")
-        return _text("\n".join(lines))
+        return _text("\n".join(printable(line) for line in lines))
 
 
 def _text(text: str, failed=False) -> dict:
@@ -113,10 +118,11 @@ def serve() -> int:
             continue
         try:
             message = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             answer = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "This is not valid JSON."}}
         else:
             answer = server.handle(message) if isinstance(message, dict) else None
         if answer is not None:
-            print(json.dumps(answer, ensure_ascii=False), flush=True)
+            text = json.dumps(answer, ensure_ascii=False)
+            print(text.encode("utf-8", "replace").decode("utf-8"), flush=True)       # half a character would stop the server
     return 0

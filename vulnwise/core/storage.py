@@ -7,8 +7,10 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from .models import DISMISSED, LIKELY_FALSE, UNREVIEWED, ScanResult
+from .engines import secrets
+from .models import DISMISSED, FINGERPRINT_KIND, LIKELY_FALSE, UNREVIEWED, ScanResult
 from .paths import data_dir
+from .safe import private
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS scans (
@@ -21,6 +23,7 @@ CREATE TABLE IF NOT EXISTS reviews (
 CREATE TABLE IF NOT EXISTS ai_answers (key TEXT PRIMARY KEY, answer TEXT NOT NULL);
 """
 SCANS_TO_KEEP = 200
+VERSION = 2                      # of the content of this file
 
 
 class Storage:
@@ -30,6 +33,29 @@ class Storage:
         self.path = path or data_dir() / "history.db"
         with closing(self._connect()) as db, db:
             db.executescript(SCHEMA)
+            if db.execute("PRAGMA user_version").fetchone()[0] < VERSION:
+                self._clean_old_scans(db)
+                db.execute(f"PRAGMA user_version = {VERSION}")
+        private(self.path)
+
+    @staticmethod
+    def _clean_old_scans(db: sqlite3.Connection) -> None:
+        """Versions before 1.0.2 did not hide every secret, for example the lines of a private key."""
+        for number, text in db.execute("SELECT id, data FROM scans").fetchall():
+            try:
+                data = json.loads(text)
+                for finding in data["findings"]:
+                    hidden = secrets.key_lines([line for _, line in finding["context"]])
+                    plain = finding["language"] == "Settings"
+                    finding["context"] = [[n, secrets.DOTS if place in hidden else secrets.hide_in_line(line, plain)]
+                                          for place, (n, line) in enumerate(finding["context"], 1)]
+                    for step in finding["steps"] + finding["helper_code"]:
+                        step["code"] = "\n".join(secrets.hide_in_line(line, plain) for line in step["code"].split("\n"))
+                    finding["ai"] = None
+                db.execute("UPDATE scans SET data = ? WHERE id = ?", (json.dumps(data), number))
+            except (ValueError, KeyError, TypeError):
+                db.execute("DELETE FROM scans WHERE id = ?", (number,))
+        db.execute("DELETE FROM ai_answers")
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=10)
@@ -71,11 +97,12 @@ class Storage:
         return result
 
     def previous_scan(self, result: ScanResult) -> ScanResult | None:
-        """The scan of the same project before this one."""
+        """The scan of the same project before this one, when both can be compared."""
         with closing(self._connect()) as db:
             row = db.execute("SELECT id FROM scans WHERE project = ? AND id < ? ORDER BY id DESC LIMIT 1",
                              (result.project, result.scan_id or 1 << 60)).fetchone()
-        return self.load_scan(row[0]) if row else None
+        previous = self.load_scan(row[0]) if row else None
+        return previous if previous and previous.kind == result.kind == FINGERPRINT_KIND else None
 
     def delete_scan(self, scan_id: int) -> None:
         with closing(self._connect()) as db, db:

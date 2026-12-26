@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,6 +19,7 @@ from pathlib import Path
 from ..collector import SourceFile
 from ..models import LIKELY, POTENTIAL, Step
 from ..paths import resource_dir
+from ..safe import find_program
 
 RULES = {"Python": "python.yaml", "JavaScript": "javascript.yaml", "PHP": "php.yaml"}
 TIMEOUT_SECONDS = 600
@@ -34,18 +34,19 @@ class Cancelled(Exception):
 
 
 def find_semgrep() -> str | None:
-    """Look next to our own Python first, then in the normal program folders."""
+    """Look next to our own Python first, then in the folders of PATH. Never in the current folder, which may be the scanned project."""
     name = "semgrep.exe" if os.name == "nt" else "semgrep"
     if not getattr(sys, "frozen", False):
         beside = Path(sys.executable).parent / name
         if beside.exists():
             return str(beside)
-    return shutil.which("semgrep")
+    return find_program("semgrep")
 
 
 def _environment(program: str) -> dict:
     env = dict(os.environ)
-    env.update(PYTHONUTF8="1", SEMGREP_SEND_METRICS="off", SEMGREP_ENABLE_VERSION_CHECK="0")
+    env.update(PYTHONUTF8="1", SEMGREP_SEND_METRICS="off", SEMGREP_ENABLE_VERSION_CHECK="0",
+               NoDefaultCurrentDirectoryInExePath="1")        # Windows: Semgrep must not start programs from the current folder
     env["PATH"] = str(Path(program).parent) + os.pathsep + env.get("PATH", "")
     if getattr(sys, "frozen", False):          # do not pass PyInstaller's own libraries on
         for key in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH"):
@@ -158,7 +159,7 @@ FUNCTION_START = {
 
 
 def rebuild_path(source: SourceFile, line: int, sink_label: str) -> list[Step]:
-    language, lines = source.language, source.lines
+    language, lines = source.language, source.short_lines
     pattern = SOURCE_PATTERNS.get(language)
     if pattern is None or not 0 < line <= len(lines):
         return []

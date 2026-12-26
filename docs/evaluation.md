@@ -3,13 +3,14 @@
 Measured on 22 December 2026 with VulnWise 1.0.0, Semgrep 1.190.0 and Bandit 1.9.4 on Linux. A finding counts as reported
 when its evidence is "Likely" or "Potential", unless the text says something else.
 
-**Short version:** very good on benchmarks, useful on real projects, but you must check what it says. All tests were made by
-the people who wrote VulnWise. An independent test is still missing.
+**Short version:** very good on benchmarks, useful on real projects, but you must check what it says. All tests were made
+within this project. An independent test is still missing.
 
 ## Real projects that VulnWise had never seen
 
 This is the most honest test. Nine well-known open-source web apps (React, Next.js, Django, FastAPI, Laravel, Symfony, Vue)
-were scanned once the rules were finished. Every "Likely" finding (without the library check) was then read by hand.
+were scanned once the rules were finished. Every "Likely" finding (without the library check) was then
+compared with the code, one by one.
 
 | | "Likely" findings | Real | False alarm |
 | --- | --- | --- | --- |
@@ -19,7 +20,8 @@ were scanned once the rules were finished. Every "Likely" finding (without the l
 - The first row is what you should expect for a new project: about one in three "Likely" findings was real.
 - The second row is better than reality, because the rules were changed after looking at these projects.
 - "Real" means that the code does what the finding says, such as an open redirect, a weak default password or a certificate
-  check that is off. It does not mean that somebody can break in. One person decided it, and nobody checked the decision.
+  check that is off. It does not mean that somebody can break in. No independent expert has checked these
+  decisions.
 - There were also 292 "Potential" findings on the first look. They were not all read. Most of them are hints to look at, not
   problems.
 - Nobody knows how many problems VulnWise missed in these projects.

@@ -63,13 +63,25 @@ def test_push_check(project, tmp_path, capsys):
     stopped = git("push", "origin", "HEAD:main")
     assert stopped.returncode != 0 and "SQL injection" in stopped.stdout + stopped.stderr
     (project / "app.js").write_text("console.log(1);\n", encoding="utf-8")
+    assert git("push", "origin", "HEAD:main").returncode != 0         # fixed on the disk, but the commit still has the hole
+    git("commit", "-qam", "fixed")
+    (project / "app.js").write_text(BAD, encoding="utf-8")            # not committed, so it is not pushed
     ran = tmp_path / "ran.txt"                                        # the check must never run code of the project
     for name in ("json.py", "argparse.py", "vulnwise.py"):
         (project / name).write_text(f"open({str(ran)!r}, 'w').close()\n", encoding="utf-8")
     assert git("push", "origin", "HEAD:main").returncode == 0
     assert not ran.exists()
-    assert main(["hook", "remove", str(project)]) == 0
     hook = project / ".git" / "hooks" / "pre-push"
+    works = hook.read_text(encoding="utf-8")
+    hook.write_text(works.replace(sys.executable.replace("\\", "/"), "/gone/python"), encoding="utf-8", newline="\n")
+    broken = git("push", "origin", "HEAD:other")                      # VulnWise was moved: do not let the push pass in silence
+    assert broken.returncode != 0 and "could not check this push" in broken.stdout + broken.stderr
+    hook.write_text(works, encoding="utf-8", newline="\n")
+    (project / "app.js").write_text("app.get('/', (req, res) => {\n  // vulnwise: ignore\n  eval(req.query.id);\n});\n", encoding="utf-8")
+    git("commit", "-qam", "hidden")
+    told = git("push", "origin", "HEAD:other")
+    assert told.returncode == 0 and "app.js:3" in told.stdout + told.stderr
+    assert main(["hook", "remove", str(project)]) == 0
     assert not hook.exists()
     hook.write_text("#!/bin/sh\necho mine\n", encoding="utf-8")
     assert main(["hook", "install", str(project)]) == 2 and "mine" in hook.read_text(encoding="utf-8")

@@ -233,8 +233,6 @@ class ResultsPage(QWidget):
         safe = sum(f.evidence == LIKELY_FALSE for f in result.findings)
         if safe:
             parts.append(f"{safe} more look risky but are probably safe.")
-        if result.ignored:
-            parts.append(f"{result.ignored} ignored by a comment in the code.")
         self.summary.setText(" ".join(parts))
         clear_layout(self.notes)
         for note in result.notes:

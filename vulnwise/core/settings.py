@@ -7,6 +7,7 @@ import os
 from dataclasses import asdict, dataclass, fields
 
 from .paths import data_dir
+from .safe import private
 
 KEY_SERVICE = "VulnWise"
 
@@ -37,6 +38,7 @@ class Settings:
         file = data_dir() / "settings.json"
         temporary = file.with_suffix(".tmp")
         temporary.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        private(temporary)
         temporary.replace(file)
 
 
@@ -44,21 +46,38 @@ class Settings:
 _session_keys: dict[str, str] = {}
 
 
-def load_key(provider: str) -> str:
+def _place(provider: str, url: str) -> str:
+    """Under which name a key is stored. With "Other server", the key belongs to one server. It must not be sent to another
+    one after the address was changed."""
+    from .ai.providers import server_of
+    return f"custom {server_of(url)}" if provider == "custom" else provider
+
+
+def load_key(provider: str, url: str = "") -> str:
     """Environment variable first, then this session, then the password store of the computer."""
+    if provider in ("off", "ollama"):
+        return ""
     if os.environ.get("VULNWISE_API_KEY"):
         return os.environ["VULNWISE_API_KEY"]
-    if provider in _session_keys:
-        return _session_keys[provider]
+    place = _place(provider, url)
+    if place in _session_keys:
+        return _session_keys[place]
     try:
         import keyring
-        return keyring.get_password(KEY_SERVICE, provider) or ""
+        key = keyring.get_password(KEY_SERVICE, place) or ""
+        if not key and provider == "custom" and place == _place(provider, Settings.load().ai_url):
+            key = keyring.get_password(KEY_SERVICE, "custom") or ""        # saved by a version before 1.0.2
+            if key:
+                keyring.set_password(KEY_SERVICE, place, key)
+                keyring.delete_password(KEY_SERVICE, "custom")
+        return key
     except Exception:                    # no password store on this computer
         return ""
 
 
-def save_key(provider: str, key: str) -> bool:
+def save_key(provider: str, key: str, url: str = "") -> bool:
     """Returns True when the key is stored safely, False when it is kept only until the app closes."""
+    provider = _place(provider, url)
     _session_keys[provider] = key
     try:
         import keyring

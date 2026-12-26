@@ -23,6 +23,6 @@ def findings_for_report(result: ScanResult) -> list[Finding]:
 def save_report(result: ScanResult, path: Path) -> None:
     for suffix, render in FORMATS.values():
         if path.suffix.lower() == suffix:
-            path.write_text(render(result, findings_for_report(result)), encoding="utf-8")
+            path.write_text(render(result, findings_for_report(result)), encoding="utf-8", errors="replace")
             return
     raise ValueError(f"Unknown report type: {path.suffix}")

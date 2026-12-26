@@ -6,6 +6,7 @@ import re
 from dataclasses import replace
 
 from ..models import LIKELY, POTENTIAL
+from ..safe import between
 from . import secrets as S
 from . import tree as T
 from .flow import FlowEngine, Walker
@@ -310,7 +311,7 @@ class PhpWalker(Walker):
         if template is None:
             return Val(merge_flows(*(a.flows for a in args)), built=True)
         parts, rest = [], list(args[1:])
-        for piece in re.split(r"(%(?:\d+\$)?[-+0 ]*\d*(?:\.\d+)?[a-zA-Z%])", template):
+        for piece in re.split(r"(%(?:\d{1,9}\$)?[-+0 ]{0,9}\d{0,9}(?:\.\d{1,9})?[a-zA-Z%])", template):
             if piece.startswith("%") and len(piece) > 1 and piece != "%%":
                 value = rest.pop(0) if rest else UNKNOWN
                 if piece[-1] in "dufFeEgGxXob":
@@ -428,7 +429,6 @@ class PhpEngine(FlowEngine):
 
 
 # === Checks that look at one place ================================================================
-BLADE_RAW = re.compile(r"\{!!\s*(?P<value>.+?)\s*!!\}")
 BLADE_FINE = re.compile(r"csrf|method_field|->links\(|json|\be\(|clean\(|purif|nl2br\(e\(|__\(|trans\(|config\(|\$slot|vite|mix\(|asset\(|render\(")
 
 
@@ -447,10 +447,10 @@ def _check_module(engine: PhpEngine, module: T.Module) -> list[Found]:
         found.append(Found(vuln, module.rel, line, evidence, message, severity, secret))
 
     if module.rel.endswith(".blade.php"):
-        for number, line in enumerate(lines, 1):
-            for match in BLADE_RAW.finditer(line):
-                if not BLADE_FINE.search(match["value"]) and not match["value"].startswith(("'", '"')):
-                    add(number, "xss", POTENTIAL, f"`{match['value']}` is printed with {{!! !!}}, so Blade does not escape it. This is a "
+        for number, line in enumerate(module.source.short_lines, 1):
+            for value in (inside.strip() for _, inside in between(line, "{!!", "!!}")):
+                if value and not BLADE_FINE.search(value) and not value.startswith(("'", '"')):
+                    add(number, "xss", POTENTIAL, f"`{value}` is printed with {{!! !!}}, so Blade does not escape it. This is a "
                                                   "problem if a user can influence it.")
     scopes = [(1, len(lines), "\n".join(lines))] + [(fn.line, fn.end, "\n".join(lines[fn.line - 1:fn.end])) for fn in module.functions]
     for node in T.walk(module.body):

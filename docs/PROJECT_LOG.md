@@ -2,7 +2,8 @@
 
 ## Current state
 
-Version 1.0.0, 22 December 2026: desktop app, command, Git push check, GitHub Action, connection for AI editors.
+Version 1.0.2, 24 December 2026: desktop app, command, Git push check, GitHub Action, connection for AI editors. A review with attacks on
+version 1.0.1 found 15 weaknesses. They are fixed, and `tests/test_security.py` repeats the attacks.
 
 ## Decisions
 

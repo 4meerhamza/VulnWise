@@ -9,7 +9,7 @@ import tree_sitter
 import tree_sitter_php
 
 from ..collector import SourceFile
-from .tree import (Arr, ArrPat, Assign, Block, Call, Choice, ClassDef, Compare, Const, Fn, FnDef, Group, If, Index, Join,
+from .tree import (SURPRISES, Arr, ArrPat, Assign, Block, Call, Careful, Choice, ClassDef, Compare, Const, Fn, FnDef, Group, If, Index, Join,
                    Jump, Logic, Loop, Member, Module, Name, Not, Obj, ObjPat, Param, Return, Switch, Throw, Try)
 
 
@@ -23,7 +23,7 @@ def read(source: SourceFile) -> Module:
     return Reader(source).module(root)
 
 
-class Reader:
+class Reader(Careful):
     def __init__(self, source: SourceFile):
         self.m = Module(source)
 
@@ -66,7 +66,10 @@ class Reader:
     def statement(self, node) -> list:
         handler = getattr(self, "s_" + node.type, None)
         if handler:
-            result = handler(node)
+            try:
+                result = handler(node)
+            except SURPRISES:
+                return self.block(node) if self.surprised() else []
             return result if isinstance(result, list) else [result] if result is not None else []
         if node.type.endswith(("_statement", "_declaration", "_definition")) or node.type in ("ERROR", "declaration_list"):
             return self.block(node)
@@ -84,7 +87,7 @@ class Reader:
     s_text_interpolation = s_text = s_namespace_name = s_name = s_php_end_tag = s_comment = s_php_tag
 
     def s_namespace_use_declaration(self, node):
-        for clause in re.findall(r"([\w\\]+)(?:\s+as\s+(\w+))?\s*[,;}]", self.text(node)):
+        for clause in re.findall(r"(?<![\w\\])([\w\\]+)(?:\s{1,20}as\s{1,20}(\w+))?\s{0,20}[,;}]", self.text(node)):
             full, alias = clause
             self.m.imports[alias or full.rpartition("\\")[2]] = (full, "*")
         return []
@@ -243,7 +246,11 @@ class Reader:
             return Const(None, 0)
         handler = getattr(self, "e_" + node.type, None)
         if handler:
-            return handler(node)
+            try:
+                return handler(node)
+            except SURPRISES:
+                if not self.surprised():
+                    return Const(None, self.line(node))
         return Group([self.expr(c) for c in self.kids(node)], self.line(node))
 
     def e_variable_name(self, node):

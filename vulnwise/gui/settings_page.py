@@ -51,6 +51,7 @@ class SettingsPage(QWidget):
         for name, provider in PROVIDERS.items():
             self.provider.addItem(provider.title, name)
         self.url = QLineEdit()
+        self.url.textChanged.connect(self._show_key)
         self.model = QComboBox()
         self.model.setEditable(True)
         self.find_models = button("Find my models")
@@ -84,8 +85,7 @@ class SettingsPage(QWidget):
         page.addSpacing(10)
         page.addWidget(label("Libraries", font=theme.sized_font(1.2, True)))
         page.addWidget(label("VulnWise compares the libraries of a project with a list of known security holes. The list is part of the "
-                             f"app (from {database()['date'] or 'an unknown date'}), so nothing about your project leaves this computer. "
-                             "Update VulnWise to get a newer list.", "soft"))
+                             f"app (from {database()['date'] or 'an unknown date'}), so nothing about your project leaves this computer.", "soft"))
         self.check_libraries = QCheckBox("Check libraries for known security holes")
         self.check_libraries.setChecked(settings.check_libraries)
         page.addWidget(self.check_libraries)
@@ -158,14 +158,18 @@ class SettingsPage(QWidget):
         self.model.clear()
         self.model.setEditText(self.settings.ai_model if saved and self.settings.ai_model else known.model)
         self.key.setText("")
-        self.key.setPlaceholderText("Saved. Type here to replace it" if name != "off" and load_key(name)
-                                    else "Paste your key here")
+        self._show_key()
         self.find_models.setVisible(name == "ollama")
         self.key_page.setVisible(bool(known.key_page) and known.needs_key)
         self.note.setText(known.note)
         self.note.setVisible(bool(known.note))
         self.test_row.setVisible(name != "off")
         self.answer_box.hide()
+
+    def _show_key(self, _text: str = "") -> None:
+        """With "Other server", every server has its own key, so this also changes with the address."""
+        if hasattr(self, "key"):
+            self.key.setPlaceholderText("Saved. Type here to replace it" if load_key(self._name(), self.url.text()) else "Paste your key here")
 
     def set_semgrep(self, version: str | None) -> None:
         self.semgrep_text.setText(
@@ -177,7 +181,7 @@ class SettingsPage(QWidget):
     # --- actions ----------------------------------------------------------------------------
     def _config(self):
         return make_config(self._name(), self.model.currentText(), self.url.text(),
-                           self.key.text() or load_key(self._name()))
+                           self.key.text() or load_key(self._name(), self.url.text()))
 
     def save(self) -> None:
         s, name = self.settings, self._name()
@@ -189,7 +193,7 @@ class SettingsPage(QWidget):
                 self._say(str(error), problem=True)
                 return
             if self.key.text():
-                if not save_key(name, self.key.text().strip()):
+                if not save_key(name, self.key.text().strip(), self.url.text()):
                     note += (" This computer has no password store that VulnWise can use, so the key is kept only until "
                              "you close the app.")
                 self.key.clear()

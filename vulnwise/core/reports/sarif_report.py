@@ -14,7 +14,7 @@ SCORE = {"High": "8.0", "Medium": "5.0", "Low": "3.0"}      # GitHub sorts by th
 
 
 def _place(file: str, line: int) -> dict:
-    return {"physicalLocation": {"artifactLocation": {"uri": quote(file)}, "region": {"startLine": line}}}
+    return {"physicalLocation": {"artifactLocation": {"uri": quote(file, errors="replace")}, "region": {"startLine": line}}}
 
 
 def render(result: ScanResult, findings: list[Finding]) -> str:
@@ -31,7 +31,7 @@ def render(result: ScanResult, findings: list[Finding]) -> str:
         item = {
             "ruleId": f"vulnwise/{f.vuln_id}", "ruleIndex": used.index(f.vuln_id), "level": LEVEL[f.severity],
             "message": {"text": f"{f.message} Evidence: {f.evidence}."}, "locations": [_place(f.file, f.line)],
-            "partialFingerprints": {"vulnwise/v1": f.fingerprint},
+            "partialFingerprints": {"vulnwise/v2": f.fingerprint},
         }
         if len(f.steps) > 1:
             item["codeFlows"] = [{"threadFlows": [{"locations": [

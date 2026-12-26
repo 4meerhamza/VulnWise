@@ -84,7 +84,7 @@ not prove that the code is safe.
 - **Probably safe:** a protection was found on the path. These are hidden at first.
 
 To silence one line, add a comment with a reason: `// vulnwise: ignore - value is a constant`. To leave out folders, list
-them in a file named `.vulnwiseignore`.
+them in a file named `.vulnwiseignore`. A note in the results names everything that is left out.
 
 ## Fix it
 

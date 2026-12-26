@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from html import escape
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
@@ -62,7 +63,7 @@ class HistoryPage(QWidget):
                 item = QTableWidgetItem(str(value))
                 item.setData(Qt.ItemDataRole.UserRole, scan["id"])
                 if column == 0:
-                    item.setToolTip(scan["project"])
+                    item.setToolTip(escape(scan["project"]))          # a tooltip could turn a folder name into HTML
                 if column >= 2:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 if column >= 3 and value:
@@ -95,8 +96,9 @@ class HistoryPage(QWidget):
         if chosen is None:
             return
         name = self.table.selectedItems()[0].text()
-        answer = QMessageBox.question(self, "Delete scan", f"Delete this scan of {name} from the history?",
-                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
-        if answer == QMessageBox.StandardButton.Yes:
+        question = QMessageBox(QMessageBox.Icon.Question, "Delete scan", "", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, self)
+        question.setTextFormat(Qt.TextFormat.PlainText)
+        question.setText(f"Delete this scan of {name} from the history?")
+        if question.exec() == QMessageBox.StandardButton.Yes:
             self.storage.delete_scan(chosen)
             self.refresh()

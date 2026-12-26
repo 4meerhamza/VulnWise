@@ -68,7 +68,7 @@ def _guarded_by_middleware(engine: JsEngine) -> bool:
         name = module.rel.rpartition("/")[2]
         if re.match(r"(?:middleware|proxy)\.[jt]s$", name) and LOGIN_SIGNS.search(module.source.text):
             return True
-        if re.search(r"\b(?:app|router|server|api)\.use\([^\n]*(?:auth|requireLogin|verifyToken|protect|passport|clerk|session)",
+        if re.search(r"\b(?:app|router|server|api)\.use\([^\n]{0,300}(?:auth|requireLogin|verifyToken|protect|passport|clerk|session)",
                      module.source.text, re.I):
             return True
     return False
@@ -253,7 +253,7 @@ class ModuleChecks:
         text = self.text(fn.line, fn.end)
         before = self.module.source.lines[fn.line - 1]
         writes = [m for m in WRITES.finditer(text) if not NOT_WRITES.match(m.group(0))]
-        login = assume_login or LOGIN_SIGNS.search(text) or re.search(r"\w*(?:auth|protect|admin|session)\w*\(", before, re.I)
+        login = assume_login or LOGIN_SIGNS.search(text) or re.search(r"(?:auth|protect|admin|session)\w{0,60}\(", before[:1000], re.I)
         if not login and changes and writes and not PUBLIC_NAME.search(name):
             if self.guarded and not action:
                 return
